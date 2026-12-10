@@ -1,0 +1,21 @@
+{
+  "rules": {
+    "admins": {
+      ".read": false,
+      ".write": false
+    },
+    "game": {
+      ".read": true,
+      "stage": {
+        ".write": "auth != null && root.child('admins').child(auth.uid).exists()",
+        ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 9"
+      },
+      "votes": {
+        "$uid": {
+          ".write": "auth != null && auth.uid === $uid",
+          ".validate": "newData.isBoolean()"
+        }
+      }
+    }
+  }
+}
