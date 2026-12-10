@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>할로윈 실시간 예제</title>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-database-compat.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <style>
+    body { font-family: sans-serif; background: #161616; color: #eee; margin: 0; padding: 24px; text-align: center; }
+    .view { display: none; }
+    .view.on { display: block; }
+    h1 { color: #f80; }
+    .big { font-size: 5rem; font-weight: bold; color: #f80; margin: 16px 0; }
+    button { font-size: 1.1rem; padding: 12px 20px; margin: 6px; border: 0; border-radius: 8px; cursor: pointer; }
+    input { font-size: 1rem; padding: 8px; margin: 4px; border-radius: 6px; border: 0; }
+    .btn-go { background: #f80; color: #111; }
+    .btn-gray { background: #444; color: #eee; }
+    #qr { background: #fff; display: inline-block; padding: 10px; margin-top: 12px; }
+    .msg { color: #9f9; min-height: 1.5em; }
+    .err { color: #f66; min-height: 1.5em; }
+    nav a { color: #aaa; margin: 0 8px; }
+  </style>
+</head>
+<body>
+  <nav>
+    <a href="#tv">TV</a> | <a href="#mobile">폰</a> | <a href="#admin">관리자</a>
+  </nav>
+
+  <!-- ① TV 화면 (#tv) -->
+  <section id="view-tv" class="view">
+    <h1>📺 TV 화면</h1>
+    <p>현재 단계</p>
+    <div class="big" id="stageNum">0</div>
+    <p>투표 수: <b id="voteCount">0</b></p>
+    <p>휴대폰으로 QR을 스캔하세요</p>
+    <div id="qr"></div>
+  </section>
+
+  <!-- ② 휴대폰 화면 (#mobile) -->
+  <section id="view-mobile" class="view">
+    <h1>📱 휴대폰</h1>
+    <p>현재 단계: <b id="stageMine">0</b></p>
+    <button class="btn-go" id="voteOn">투표하기</button>
+    <button class="btn-gray" id="voteOff">취소</button>
+    <p class="msg" id="mobileMsg"></p>
+  </section>
+
+  <!-- ③ 관리자 화면 (#admin) -->
+  <section id="view-admin" class="view">
+    <h1>🛠️ 관리자</h1>
+    <div id="loginBox">
+      <input id="email" type="email" placeholder="관리자 이메일"><br>
+      <input id="pw" type="password" placeholder="비밀번호"><br>
+      <button class="btn-go" id="loginBtn">로그인</button>
+      <p class="err" id="loginErr"></p>
+    </div>
+    <div id="adminBox" style="display:none">
+      <p>로그인됨: <span id="whoami"></span></p>
+      <button class="btn-gray" id="prevBtn">− 1 단계</button>
+      <button class="btn-go" id="nextBtn">+ 1 단계</button>
+      <button class="btn-gray" id="logoutBtn">로그아웃</button>
+      <p class="err" id="adminErr"></p>
+    </div>
+  </section>
+
+  <script>
+    // ── STEP A: Firebase 콘솔에서 복사한 값으로 교체 (README 2단계) ──
+    const firebaseConfig = {
+      apiKey: "YOUR_API_KEY",
+      authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
+      databaseURL: "https://YOUR_PROJECT_ID-default-rtdb.firebaseio.com",
+      projectId: "YOUR_PROJECT_ID",
+      appId: "YOUR_APP_ID"
+    };
+    firebase.initializeApp(firebaseConfig);
+    const auth = firebase.auth();
+    const db = firebase.database();
+    const STAGE_REF = db.ref('game/stage');
+    const VOTES_REF = db.ref('game/votes');
+    const MAX_STAGE = 9;
+
+    function showMsg(id, text, isErr) {
+      const el = document.getElementById(id);
+      el.className = isErr ? 'err' : 'msg';
+      el.textContent = text;
+    }
+
+    // ── 라우팅: #tv / #mobile / #admin ──
+    function route() {
+      const h = location.hash.slice(1) || 'tv';
+      document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 'view-' + h));
+    }
+    window.addEventListener('hashchange', route);
+
+    // ── 로그인 상태 ──
+    // 아무도 로그인하지 않았으면 익명 로그인 (휴대폰 투표용)
+    // 관리자는 이메일로 로그인 → 관리자 칸이 보임
+    let myUid = null;
+    auth.onAuthStateChanged(user => {
+      myUid = user ? user.uid : null;
+      if (!user) {
+        auth.signInAnonymously().catch(e => showMsg('mobileMsg', '익명 로그인 실패: ' + e.message, true));
+      }
+      const isAdmin = user && !user.isAnonymous;
+      document.getElementById('loginBox').style.display = isAdmin ? 'none' : 'block';
+      document.getElementById('adminBox').style.display = isAdmin ? 'block' : 'none';
+      document.getElementById('whoami').textContent = isAdmin ? user.email : '';
+    });
+
+    // ── TV: 실시간 구독 (값이 바뀌면 자동 갱신) ──
+    STAGE_REF.on('value', snap => {
+      const v = snap.val() ?? 0;
+      document.getElementById('stageNum').textContent = v;
+      document.getElementById('stageMine').textContent = v;
+    });
+    VOTES_REF.on('value', snap => {
+      const votes = snap.val() || {};
+      document.getElementById('voteCount').textContent =
+        Object.values(votes).filter(x => x === true).length;
+    });
+
+    // ── TV: QR 코드 (지금 주소 기준으로 #mobile 링크 생성) ──
+    const base = location.href.split('#')[0];
+    new QRCode(document.getElementById('qr'), { text: base + '#mobile', width: 200, height: 200 });
+
+    // ── 휴대폰: 투표 / 취소 (내 uid 키 하나만 쓴다) ──
+    document.getElementById('voteOn').onclick = () => {
+      if (!myUid) return showMsg('mobileMsg', '로그인 중입니다. 잠시 후 다시 눌러주세요.', true);
+      VOTES_REF.child(myUid).set(true)
+        .then(() => showMsg('mobileMsg', '투표 완료!'))
+        .catch(e => showMsg('mobileMsg', '실패: ' + e.message, true));
+    };
+    document.getElementById('voteOff').onclick = () => {
+      if (!myUid) return;
+      VOTES_REF.child(myUid).remove()
+        .then(() => showMsg('mobileMsg', '투표를 취소했습니다.'))
+        .catch(e => showMsg('mobileMsg', '실패: ' + e.message, true));
+    };
+
+    // ── 관리자: 이메일 로그인 / 단계 변경 ──
+    document.getElementById('loginBtn').onclick = () => {
+      const email = document.getElementById('email').value.trim();
+      const pw = document.getElementById('pw').value;
+      auth.signInWithEmailAndPassword(email, pw)
+        .then(() => showMsg('loginErr', ''))
+        .catch(e => showMsg('loginErr', '로그인 실패: ' + e.message, true));
+    };
+    document.getElementById('logoutBtn').onclick = () => auth.signOut();
+
+    // transaction: 여러 명이 동시에 눌러도 안전하게 +1/-1
+    function changeStage(delta) {
+      STAGE_REF.transaction(cur => {
+        const next = (cur ?? 0) + delta;
+        return Math.min(MAX_STAGE, Math.max(0, next));
+      })
+        .then(() => showMsg('adminErr', ''))
+        .catch(e => showMsg('adminErr', '변경 실패(권한 없음?): ' + e.message, true));
+    }
+    document.getElementById('nextBtn').onclick = () => changeStage(+1);
+    document.getElementById('prevBtn').onclick = () => changeStage(-1);
+
+    route();
+  </script>
+</body>
+</html>
